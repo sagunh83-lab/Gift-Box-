@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Gift Box Money Game</title>
+<style>
+  :root{
+    --bg:#0f1724;
+    --card:#0b1220;
+    --accent:#f97316;
+    --muted:#94a3b8;
+  }
+  html,body{height:100%;margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial;background:linear-gradient(180deg,#071025 0%, #0f1724 100%);color:#e6eef8}
+  .wrap{max-width:900px;margin:20px auto;padding:16px;}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  h1{font-size:1.25rem;margin:0}
+  .controls{display:flex;gap:8px;align-items:center}
+  button{background:var(--accent);border:none;color:#fff;padding:8px 12px;border-radius:10px;font-weight:600;box-shadow:0 6px 18px rgba(249,115,22,.14);cursor:pointer}
+  .muted{color:var(--muted);font-size:.9rem}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:18px}
+  .box{aspect-ratio:1/1;border-radius:12px;background:linear-gradient(180deg,orange 0%, #cfe6ff 100%);display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden;box-shadow:0 10px 20px rgba(2,6,23,.6);touch-action: manipulation;}
+  .box .lid{position:absolute;inset:0;background:linear-gradient(180deg,#ffd6a5,#ffb486);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:1.2rem;color:#2b1a07;border-radius:12px;transform-origin:center;transition:transform .35s cubic-bezier(.2,.9,.25,1)}
+  .box.revealed .lid{transform:translateY(-120%) rotate(-10deg) scale(.95);opacity:0}
+  .box .content{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:1.5rem;font-weight:700;opacity:10;transform:translateY(8px);transition:all .3s ease}
+  .box.revealed .content{opacity:1;transform:translateY(0)}
+  .info{display:flex;gap:12px;align-items:center;margin-top:12px;flex-wrap:wrap}
+  .panel{background:rgba(255,255,255,.03);padding:10px;border-radius:10px;min-width:120px;text-align:center}
+  .large{font-size:1.1rem;font-weight:700}
+  .small{font-size:.85rem;color:var(--muted)}
+  .footer{margin-top:18px;text-align:center;color:var(--muted);font-size:.85rem}
+  .overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
+  canvas{position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none}
+
+  /* Modal common */
+  .modal{display:none;position:fixed;z-index:9999;left:0;top:0;width:100%;height:100%;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;}
+  .modal-content{background:#1e293b;padding:20px;border-radius:12px;max-width:320px;width:90%;color:#fff;text-align:center}
+  .modal-content h2{margin-top:0;font-size:1.2rem}
+  .modal-content input{width:100%;padding:8px;margin:6px 0;border-radius:8px;border:1px solid #555}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Gift Box Money Game</h1>
+      <div class="muted">Tap a box to reveal your cash prize — limited tries!</div>
+    </div>
+    <div class="controls">
+      <div class="muted">Best: <span id="best">₹0</span></div>
+      <button id="restart">Restart</button>
+    </div>
+  </header>
+
+  <div class="grid" id="grid" aria-live="polite"></div>
+
+  <div class="info">
+    <div class="panel"><div class="small">Tries left</div><div id="tries" class="large">3</div></div>
+    <div class="panel"><div class="small">Total Winnings</div><div id="score" class="large">₹0</div></div>
+    <div class="panel"><div class="small">Round</div><div id="round" class="large">1</div></div>
+    <div class="panel"><div class="small">Wallet Balance</div><div id="wallet" class="large">₹0</div></div>
+    <div class="panel"><button id="withdrawBtn">Withdraw</button></div>
+  </div>
+
+  <div class="footer">⚠️ Demo game: Only shows virtual ₹ prizes, no real money payout.</div>
+</div>
+
+<!-- Restart Modal -->
+<div id="restartModal" class="modal">
+  <div class="modal-content">
+    <h2>Get More Tries</h2>
+    <button id="seeAdBtn">🎥 See Ad (+1 Try)</button>
+    <button id="payBtn">💰 Pay ₹10 (+3 Tries)</button><br><br>
+    <button onclick="document.getElementById('restartModal').style.display='none'">Cancel</button>
+  </div>
+</div>
+
+<!-- Withdraw Modal -->
+<div id="withdrawModal" class="modal">
+  <div class="modal-content">
+    <h2>Withdrawal Request</h2>
+    <form id="withdrawForm">
+      <label>Wallet Balance</label>
+      <input type="number" id="walletBalance" readonly><br>
+      <label>Withdrawal Amount</label>
+      <input type="number" id="withdrawAmount" required><br>
+      <label>UPI ID</label>
+      <input type="text" id="withdrawUpi" required><br>
+      <button type="submit">Submit</button>
+      <button type="button" onclick="document.getElementById('withdrawModal').style.display='none'">Cancel</button>
+    </form>
+  </div>
+</div>
+
+<canvas id="confetti"></canvas>
+
+<script>
+/* Configuration */
+const CONFIG = {
+  rows: 3, cols: 3,
+  triesPerRound: 3,
+  prizeCount: 3,
+  prizes: [
+    {label:"₹5", value:5},
+    {label:"₹2", value:2},
+    {label:"₹1", value:1},
+    {label:"❌ Empty", value:0}
+  ]
+};
+
+/* State */
+let state = { tries: CONFIG.triesPerRound, score: 0, round: 1, revealed: new Set(), best: 0, wallet: 0 };
+
+/* DOM refs */
+const gridEl = document.getElementById('grid');
+const triesEl = document.getElementById('tries');
+const scoreEl = document.getElementById('score');
+const roundEl = document.getElementById('round');
+const bestEl = document.getElementById('best');
+const restartBtn = document.getElementById('restart');
+const walletEl = document.getElementById('wallet');
+const withdrawBtn = document.getElementById('withdrawBtn');
+const restartModal = document.getElementById('restartModal');
+const seeAdBtn = document.getElementById('seeAdBtn');
+const payBtn = document.getElementById('payBtn');
+const withdrawModal = document.getElementById('withdrawModal');
+const withdrawForm = document.getElementById('withdrawForm');
+const walletBalance = document.getElementById('walletBalance');
+const withdrawAmount = document.getElementById('withdrawAmount');
+const withdrawUpi = document.getElementById('withdrawUpi');
+
+const totalBoxes = CONFIG.rows * CONFIG.cols;
+
+/* initialize best from localStorage */
+function loadBest() {
+  const b = parseInt(localStorage.getItem('giftbox_best')||'0',10);
+  state.best = isNaN(b) ? 0 : b;
+  bestEl.textContent = "₹" + state.best;
+}
+loadBest();
+
+/* build grid */
+function createGrid() {
+  gridEl.innerHTML = '';
+  for (let i=0;i<totalBoxes;i++){
+    const box = document.createElement('div');
+    box.className = 'box';
+    box.tabIndex = 0;
+    box.dataset.index = i;
+    box.innerHTML = `<div class="lid">🎀</div><div class="content" aria-hidden="true"></div>`;
+    box.addEventListener('click', onBoxTap);
+    gridEl.appendChild(box);
+  }
+}
+
+/* randomize prize positions */
+let prizeMap = [];
+function setupRound() {
+  state.revealed = new Set();
+  state.tries = CONFIG.triesPerRound;
+  prizeMap = new Array(totalBoxes).fill(null);
+
+  const indices = Array.from({length:totalBoxes},(_,i)=>i);
+  shuffle(indices);
+  const prizeSlots = indices.slice(0, CONFIG.prizeCount);
+
+  prizeSlots.forEach(idx => {
+    const p = randChoice(CONFIG.prizes);
+    prizeMap[idx] = p;
+  });
+
+  updateUI();
+  document.querySelectorAll('.box').forEach(b => b.classList.remove('revealed'));
+}
+
+/* handle box tap */
+function onBoxTap(e) {
+  const idx = Number(this.dataset.index);
+  if (state.revealed.has(idx)) return;
+  if (state.tries <= 0) { flashMessage('No tries left — restart for next round.'); return; }
+
+  state.revealed.add(idx);
+  this.classList.add('revealed');
+  const contentEl = this.querySelector('.content');
+  const prize = prizeMap[idx];
+
+  if (prize && prize.value > 0) {
+    contentEl.textContent = prize.label;
+    state.score += prize.value;
+    state.wallet += prize.value;
+    popConfettiAt(this);
+  } else {
+    contentEl.textContent = '❌';
+  }
+
+  state.tries--;
+  updateUI();
+  if (state.tries <= 0) endRound();
+}
+
+/* update UI */
+function updateUI() {
+  triesEl.textContent = state.tries;
+  scoreEl.textContent = "₹" + state.score;
+  roundEl.textContent = state.round;
+  bestEl.textContent = "₹" + state.best;
+  walletEl.textContent = "₹" + state.wallet;
+}
+
+/* end round */
+function endRound() {
+  document.querySelectorAll('.box').forEach((b, i) => {
+    if (!state.revealed.has(i)) {
+      b.classList.add('revealed');
+      const c = b.querySelector('.content');
+      const prize = prizeMap[i];
+      c.textContent = (prize && prize.value>0) ? prize.label : '—';
+    }
+  });
+
+  if (state.score > state.best) {
+    state.best = state.score;
+    localStorage.setItem('giftbox_best', state.best);
+  }
+  updateUI();
+  setTimeout(()=> { flashMessage('Round complete. Click Restart to play again.'); }, 400);
+}
+
+/* restart */
+restartBtn.addEventListener('click', ()=>{ restartModal.style.display = 'flex'; });
+
+seeAdBtn.addEventListener('click', ()=>{
+  restartModal.style.display = 'none';
+  state.tries += 1;
+  updateUI();
+  flashMessage("+1 try added after ad!");
+});
+
+payBtn.addEventListener('click', ()=>{
+  restartModal.style.display = 'none';
+  const upiId = "sagunh83@oksbi";
+  const payeeName = "Sagun Hansdah";
+  const amount = 10;
+  const transactionNote = "GiftBox Game - 3 Tries";
+  const url = `upi://pay?pa=${upiId}&pn=${encodeURIComponent(payeeName)}&am=${amount}&cu=INR&tn=${encodeURIComponent(transactionNote)}`;
+  window.location.href = url;
+
+  setTimeout(()=>{
+    state.tries += 3;
+    updateUI();
+    flashMessage("3 tries added after ₹10 payment!");
+  }, 4000);
+});
+
+/* withdraw button */
+withdrawBtn.addEventListener('click', ()=>{
+  walletBalance.value = state.wallet;
+  withdrawAmount.value = '';
+  withdrawUpi.value = '';
+  withdrawModal.style.display = 'flex';
+});
+
+/* withdraw form */
+withdrawForm.addEventListener('submit',(e)=>{
+  e.preventDefault();
+  const amt = parseInt(withdrawAmount.value, 10);
+  const upi = (withdrawUpi.value || '').trim();
+
+  if(!amt || amt <= 0){ alert("Enter valid amount."); return; }
+  if(amt > state.wallet){ alert("Amount cannot exceed wallet balance."); return; }
+  if(!upi){ alert("Enter valid UPI ID."); return; }
+
+  state.wallet -= amt;
+  updateUI();
+
+  const to = "sagunh83@gmail.com";
+  const subject = encodeURIComponent("New Withdrawal Request - GiftBox Game");
+  const body = encodeURIComponent(`New Withdrawal Request:\n\nAmount: ₹${amt}\nUPI ID: ${upi}\nBalance Left: ₹${state.wallet}`);
+  const mailtoUrl = `mailto:${to}?subject=${subject}&body=${body}`;
+  window.location.href = mailtoUrl;
+
+  withdrawModal.style.display = 'none';
+  flashMessage("Withdrawal request opened in Gmail.");
+});
+
+/* utils */
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random()*(i+1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+}
+function randChoice(arr) {
+  return arr[Math.floor(Math.random()*arr.length)];
+}
+
+/* flash message */
+let flashTimer = null;
+function flashMessage(txt) {
+  const el = document.createElement('div');
+  el.textContent = txt;
+  Object.assign(el.style,{position:'fixed',left:'50%',transform:'translateX(-50%)',bottom:'18px',background:'rgba(0,0,0,.6)',color:'#fff',padding:'10px 14px',borderRadius:'12px',zIndex:9999});
+  document.body.appendChild(el);
+  if (flashTimer) clearTimeout(flashTimer);
+  flashTimer = setTimeout(()=>{ el.style.opacity='0'; setTimeout(()=>el.remove(),300); }, 2200);
+}
+
+/* confetti */
+const confettiCanvas = document.getElementById('confetti');
+const cctx = confettiCanvas.getContext('2d');
+let confettiPieces = [];
+function resizeCanvas() {
+  confettiCanvas.width = window.innerWidth * devicePixelRatio;
+  confettiCanvas.height = window.innerHeight * devicePixelRatio;
+  confettiCanvas.style.width = window.innerWidth + 'px';
+  confettiCanvas.style.height = window.innerHeight + 'px';
+  cctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+function spawnConfetti(x, y) {
+  for (let i=0;i<18;i++){
+    confettiPieces.push({x, y,vx:(Math.random()-0.5)*6,vy:Math.random()*-6 - 1,rot:Math.random()*360,vr:(Math.random()-0.5)*12,life:Math.random()*60+40,size:Math.random()*6+6,color:`hsl(${Math.floor(Math.random()*360)},70%,60%)`});
+  }
+}
+function popConfettiAt(boxEl) {
+  const rect = boxEl.getBoundingClientRect();
+  const x = rect.left + rect.width/2;
+  const y = rect.top + rect.height/3;
+  spawnConfetti(x, y);
+}
+function confettiLoop() {
+  cctx.clearRect(0,0,confettiCanvas.width,confettiCanvas.height);
+  for (let i = confettiPieces.length-1; i>=0; i--) {
+    const p = confettiPieces[i];
+    p.vy += 0.25; p.x += p.vx; p.y += p.vy; p.rot += p.vr; p.life--;
+    cctx.save(); cctx.translate(p.x, p.y); cctx.rotate(p.rot * Math.PI/180); cctx.fillStyle = p.color;
+    cctx.fillRect(-p.size/2, -p.size/2, p.size, p.size*0.6); cctx.restore();
+    if (p.life <= 0 || p.y > window.innerHeight+50) confettiPieces.splice(i,1);
+  }
+  requestAnimationFrame(confettiLoop);
+}
+confettiLoop();
+
+/* init */
+createGrid();
+setupRound();
+</script>
+</body>
+</html>
